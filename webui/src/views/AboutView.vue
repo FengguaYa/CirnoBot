@@ -34,6 +34,7 @@ const mirrors = ref<UpdateMirror[]>([]);
 const mirrorsText = ref('');
 const checking = ref(false);
 const savingMirrors = ref(false);
+const applying = ref(false);
 const result = ref<UpdateCheckResult | null>(null);
 
 const sourceOptions = [
@@ -106,6 +107,24 @@ async function saveMirrors(): Promise<void> {
     toast.error((err as Error).message);
   } finally {
     savingMirrors.value = false;
+  }
+}
+
+/** 下载并安装更新（覆盖程序文件，保留配置/日志/用户插件） */
+async function applyUpdate(): Promise<void> {
+  if (!result.value?.hasUpdate) return;
+  const tag = result.value.latest;
+  applying.value = true;
+  try {
+    const res = await updateApi.apply(tag);
+    toast.success(
+      `已更新到 ${res.tag}（覆盖 ${res.updated} 个文件，备份在 backup/）。请重启服务生效。`,
+      6000,
+    );
+  } catch (err) {
+    toast.error((err as Error).message, 6000);
+  } finally {
+    applying.value = false;
   }
 }
 
@@ -187,6 +206,15 @@ onMounted(async () => {
           </template>
           <template v-else>{{ result.error }}</template>
         </NAlert>
+
+        <div v-if="result.ok && result.hasUpdate" class="update-actions">
+          <NButton type="primary" :loading="applying" @click="applyUpdate">
+            下载并安装 {{ result.latest }}
+          </NButton>
+          <span class="hint">
+            会下载 Release 里的 CirnoBot.zip 并覆盖程序文件；配置、日志与你自己的插件会保留
+          </span>
+        </div>
 
         <div v-if="result.ok && result.releases.length" class="releases">
           <div v-for="release in result.releases.slice(0, 6)" :key="release.tag" class="release">
@@ -302,6 +330,13 @@ onMounted(async () => {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.update-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
 }
 
 .release {

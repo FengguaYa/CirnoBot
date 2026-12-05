@@ -1,12 +1,14 @@
 name: Release
 
-# 当 package.json 的版本号变化并推到 main 时，自动创建/更新 Release
+# 当 package.json 的版本号变化并推到 main 时：
+#   构建前后端 → 打包 CirnoBot.zip → 创建/更新 Release 并附带该压缩包
 on:
   push:
     branches:
       - main
     paths:
       - 'package.json'
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -20,12 +22,45 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
       - name: Read version from package.json
         id: pkg
         run: |
           VERSION=$(node -p "require('./package.json').version")
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "Detected version: $VERSION"
+
+      - name: Install dependencies
+        run: |
+          npm ci
+          cd webui && npm ci
+
+      - name: Build
+        run: |
+          npm run build
+          cd webui && npm run build
+
+      - name: Package release archive
+        run: |
+          rm -rf .tmp
+          zip -r CirnoBot.zip . \
+            -x "node_modules/*" \
+               "webui/node_modules/*" \
+               ".git/*" \
+               ".github/*" \
+               "config/*" \
+               "logs/*" \
+               ".tmp/*" \
+               "test/*" \
+               "legacy/*" \
+               "dist/*" \
+               "*.zip"
+          echo "Archive size:"
+          ls -lh CirnoBot.zip
 
       - name: Create or update GitHub Release
         uses: softprops/action-gh-release@v2
@@ -35,5 +70,6 @@ jobs:
           generate_release_notes: true
           draft: false
           prerelease: false
+          files: CirnoBot.zip
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

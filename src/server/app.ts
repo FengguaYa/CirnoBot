@@ -18,7 +18,7 @@ import type { Bot } from '../core/bot.js';
 import type { PluginManager } from '../core/plugin-manager.js';
 import type { UiAccess } from '../core/ui.js';
 import type { Logger } from '../logger.js';
-import { checkUpdate, mirrorName, REPO } from '../update.js';
+import { applyUpdate, checkUpdate, downloadUpdate, mirrorName, REPO } from '../update.js';
 
 export interface AppOptions {
   config: ConfigStore;
@@ -598,6 +598,58 @@ export async function createServer(options: AppOptions): Promise<FastifyInstance
       mirror,
       mirrors: config.config.update.mirrors,
     });
+  });
+
+  /** 下载指定版本的更新包（不安装） */
+  app.post('/api/update/download', async (request) => {
+    const body = (request.body ?? {}) as { tag?: string };
+    const info = await checkUpdate({
+      currentVersion: version,
+      source: config.config.update.source,
+      mirror: config.config.update.mirror,
+      mirrors: config.config.update.mirrors,
+    });
+    if (!info.ok) throw new Error(info.error ?? '检查更新失败');
+
+    const release = body.tag ? info.releases.find((r) => r.tag === body.tag) : info.releases[0];
+    if (!release) throw new Error('没有找到指定版本');
+
+    const result = await downloadUpdate({
+      release,
+      mirrors: config.config.update.mirrors,
+      cacheDir: path.join(rootDir, 'config', '.update_cache'),
+    });
+
+    return { ok: true, tag: release.tag, ...result };
+  });
+
+  /** 下载并应用更新（覆盖程序文件，保留配置/日志/用户插件） */
+  app.post('/api/update/apply', async (request) => {
+    const body = (request.body ?? {}) as { tag?: string };
+    const info = await checkUpdate({
+      currentVersion: version,
+      source: config.config.update.source,
+      mirror: config.config.update.mirror,
+      mirrors: config.config.update.mirrors,
+    });
+    if (!info.ok) throw new Error(info.error ?? '检查更新失败');
+
+    const release = body.tag ? info.releases.find((r) => r.tag === body.tag) : info.releases[0];
+    if (!release) throw new Error('没有找到指定版本');
+
+    const download = await downloadUpdate({
+      release,
+      mirrors: config.config.update.mirrors,
+      cacheDir: path.join(rootDir, 'config', '.update_cache'),
+    });
+
+    const applied = await applyUpdate({ zipPath: download.path, rootDir });
+
+    logger.info(
+      `更新已应用: ${release.tag}（覆盖 ${applied.updated} 个文件，跳过 ${applied.skipped} 个，备份在 ${applied.backupDir}）`,
+    );
+
+    return { ok: true, tag: release.tag, ...applied, needRestart: true };
   });
 
   // ---------- 插件自定义接口 ----------

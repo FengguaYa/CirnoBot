@@ -262,4 +262,19 @@ export const updateApi = {
     const qs = params.toString();
     return api<UpdateCheckResult>(`/api/update/check${qs ? `?${qs}` : ''}`);
   },
+  /** 下载更新包（不安装） */
+  download: (tag?: string) =>
+    post<{ ok: boolean; tag: string; path: string; size: number; mirror: string }>('/api/update/download', {
+      tag,
+    }),
+  /** 下载并应用更新（覆盖程序文件，保留配置/日志/用户插件） */
+  apply: (tag?: string) =>
+    post<{
+      ok: boolean;
+      tag: string;
+      updated: number;
+      skipped: number;
+      backupDir: string;
+      needRestart: boolean;
+    }>('/api/update/apply', { tag }),
 };

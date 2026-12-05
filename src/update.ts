@@ -12,6 +12,10 @@ export const REPO = 'FengguaYa/CirnoBot';
 export const ASSET_NAME = 'CirnoBot.zip';
 export const RELEASES_PER_PAGE = 10;
 
+import fs from 'node:fs';
+import path from 'node:path';
+import AdmZip from 'adm-zip';
+
 /** 内置镜像（prefix 为空表示直连） */
 export const DEFAULT_MIRRORS: string[] = [
   '',
@@ -235,4 +239,159 @@ export async function checkUpdate(options: CheckUpdateOptions): Promise<CheckUpd
       checkedAt: Date.now(),
     };
   }
+}
+
+// ---------- 下载与安装 ----------
+
+export interface DownloadUpdateOptions {
+  release: ReleaseInfo;
+  /** 候选镜像前缀 */
+  mirrors: string[];
+  /** 下载缓存目录 */
+  cacheDir: string;
+  timeoutMs?: number;
+}
+
+export interface DownloadResult {
+  path: string;
+  size: number;
+  mirror: string;
+}
+
+/** 下载 Release 附带的更新包（自动尝试镜像） */
+export async function downloadUpdate(options: DownloadUpdateOptions): Promise<DownloadResult> {
+  const asset =
+    options.release.assets.find((a) => a.name === ASSET_NAME) ??
+    options.release.assets.find((a) => a.name.toLowerCase().endsWith('.zip')) ??
+    options.release.assets[0];
+
+  if (!asset || !asset.downloadUrl) {
+    throw new Error(`版本 ${options.release.tag} 没有附带可下载的压缩包`);
+  }
+
+  fs.mkdirSync(options.cacheDir, { recursive: true });
+  const target = path.join(options.cacheDir, ASSET_NAME);
+
+  const candidates = ['', ...options.mirrors.filter(Boolean)];
+  const errors: string[] = [];
+
+  for (const prefix of candidates) {
+    const url = viaMirror(prefix, asset.downloadUrl);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? 120_000);
+    try {
+      const res = await fetch(url, {
+        signal: controller.signal,
+        headers: { 'User-Agent': 'CirnoBot-Updater' },
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const buffer = Buffer.from(await res.arrayBuffer());
+      if (buffer.length === 0) throw new Error('下载内容为空');
+      fs.writeFileSync(target, buffer);
+      return { path: target, size: buffer.length, mirror: mirrorName(prefix) };
+    } catch (err) {
+      const message = (err as Error)?.name === 'AbortError' ? '超时' : (err as Error)?.message ?? String(err);
+      errors.push(`${mirrorName(prefix)}: ${message}`);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  throw new Error(`下载更新包失败：${[...new Set(errors)].join('；')}`);
+}
+
+export interface ApplyUpdateOptions {
+  zipPath: string;
+  rootDir: string;
+  /** 备份目录名用的时间戳 */
+  timestamp?: number;
+}
+
+export interface ApplyResult {
+  updated: number;
+  skipped: number;
+  backupDir: string;
+}
+
+/** 更新时保留的路径（用户数据与运行环境） */
+const KEEP_PREFIXES = [
+  'config/',
+  'logs/',
+  '.git/',
+  '.tmp/',
+  'backup/',
+  'node_modules/',
+  'webui/node_modules/',
+];
+
+function shouldKeep(relPath: string): boolean {
+  const norm = relPath.replace(/\\/g, '/');
+
+  if (KEEP_PREFIXES.some((prefix) => norm === prefix.slice(0, -1) || norm.startsWith(prefix))) {
+    return true;
+  }
+
+  // plugins/ 下只允许内置适配器被更新，用户自己的插件原样保留
+  if (norm.startsWith('plugins/')) {
+    return !norm.startsWith('plugins/adapter-onebot11/');
+  }
+
+  return false;
+}
+
+/**
+ * 应用更新包：解压并覆盖项目文件（保留配置/日志/用户插件），被覆盖的文件先备份。
+ */
+export async function applyUpdate(options: ApplyUpdateOptions): Promise<ApplyResult> {
+  if (!fs.existsSync(options.zipPath)) throw new Error('更新包不存在，请先下载');
+
+  let zip: AdmZip;
+  try {
+    zip = new AdmZip(options.zipPath);
+  } catch (err) {
+    throw new Error(`更新包损坏: ${(err as Error).message}`);
+  }
+
+  const entries = zip.getEntries().filter((e) => !e.isDirectory);
+  if (entries.length === 0) throw new Error('更新包为空');
+
+  const rootDir = path.resolve(options.rootDir);
+  const backupDir = path.join(rootDir, 'backup', `update_${options.timestamp ?? Date.now()}`);
+  fs.mkdirSync(backupDir, { recursive: true });
+
+  let updated = 0;
+  let skipped = 0;
+
+  for (const entry of entries) {
+    const rel = entry.entryName.replace(/\\/g, '/');
+    if (!rel) continue;
+
+    const parts = rel.split('/').filter(Boolean);
+    if (parts.length === 0 || parts.some((p) => p === '..' || p === '.')) continue;
+
+    if (shouldKeep(rel)) {
+      skipped++;
+      continue;
+    }
+
+    const target = path.resolve(rootDir, ...parts);
+    if (!target.startsWith(rootDir + path.sep)) continue;
+
+    // 覆盖前备份原文件
+    if (fs.existsSync(target)) {
+      const backupPath = path.join(backupDir, ...parts);
+      fs.mkdirSync(path.dirname(backupPath), { recursive: true });
+      try {
+        fs.copyFileSync(target, backupPath);
+      } catch {
+        // 备份失败不阻断更新
+      }
+    }
+
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, entry.getData());
+    updated++;
+  }
+
+  return { updated, skipped, backupDir };
 }
