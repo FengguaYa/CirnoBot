@@ -1,0 +1,8 @@
+# 统一按文本处理，检出时按平台换行
+* text=auto
+
+# Shell 脚本必须是 LF，否则 Linux 下 shebang 带 \r 会执行失败
+*.sh text eol=lf
+
+# Windows 批处理用 CRLF
+*.bat text eol=crlf

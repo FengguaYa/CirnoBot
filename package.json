@@ -1,0 +1,34 @@
+{
+  "name": "cirnobot",
+  "version": "0.1.0",
+  "description": "CirnoBot 2 — 可扩展的多平台聊天机器人插件框架",
+  "type": "module",
+  "main": "dist/index.js",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "start": "tsx src/index.ts",
+    "build": "tsc",
+    "typecheck": "tsc --noEmit"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@fastify/multipart": "^9.0.1",
+    "@fastify/static": "^8.0.3",
+    "adm-zip": "^0.5.16",
+    "esbuild": "^0.25.0",
+    "fastify": "^5.2.0",
+    "ws": "^8.18.0",
+    "zod": "^3.24.1"
+  },
+  "devDependencies": {
+    "@types/adm-zip": "^0.5.7",
+    "@types/node": "^22.10.2",
+    "@types/ws": "^8.5.13",
+    "playwright-core": "^1.65.2",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  }
+}

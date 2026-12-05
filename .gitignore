@@ -1,0 +1,22 @@
+node_modules/
+dist/
+.cache/
+.tmp/
+temp/
+*.log
+.env
+legacy/
+
+# 运行时目录
+config/
+logs/
+
+# 用户插件区：只跟踪随包分发的内置插件，其余忽略
+plugins/*
+!plugins/.gitkeep
+!plugins/adapter-onebot11/
+!plugins/adapter-onebot11/**
+
+# 前端
+webui/node_modules/
+webui/dist/

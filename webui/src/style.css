@@ -1,0 +1,56 @@
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  background: #101014;
+  color: #e8e8ef;
+  font-family: 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* 主题相关的文字颜色变量 */
+:root,
+html[data-theme='dark'] {
+  --text-muted: #8a8a9c;
+  --text-dim: #6d6d7e;
+  --text-body: #c8c8d6;
+  --panel-border: rgba(255, 255, 255, 0.08);
+}
+
+html[data-theme='light'] {
+  --text-muted: #5f5f72;
+  --text-dim: #7c7c8c;
+  --text-body: #2f2f3d;
+  --panel-border: rgba(20, 20, 40, 0.12);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #2c2c36;
+  border-radius: 6px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #3c3c4a;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.mono {
+  font-family: 'Cascadia Code', Consolas, 'JetBrains Mono', monospace;
+}

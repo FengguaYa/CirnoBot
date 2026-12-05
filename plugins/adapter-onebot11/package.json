@@ -1,0 +1,8 @@
+{
+  "name": "adapter-onebot11",
+  "displayName": "OneBot 11 适配器",
+  "version": "1.0.0",
+  "description": "连接 SnowLuma / NapCat / Lagrange 等 OneBot 11 实现（正向或反向 WebSocket）",
+  "author": "CirnoBot",
+  "tags": ["适配器", "OneBot", "QQ"]
+}
