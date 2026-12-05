@@ -153,9 +153,6 @@ onUnmounted(() => {
           <template v-for="(slot, i) in headerSlots" :key="`h-${i}`">
             <BlockRenderer :block="slot.content" />
           </template>
-          <span v-if="isAdmin && !isHidden('layout.header.stats')" class="muted mono">
-            事件 {{ status?.stats.events ?? 0 }} · 命令 {{ status?.stats.commands ?? 0 }}
-          </span>
           <TopActions />
         </div>
       </NLayoutHeader>

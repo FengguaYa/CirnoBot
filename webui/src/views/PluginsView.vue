@@ -4,11 +4,11 @@ import { useRouter } from 'vue-router';
 import {
   NButton,
   NCard,
+  NCheckbox,
   NEmpty,
   NInput,
   NInputNumber,
   NModal,
-  NPopconfirm,
   NSelect,
   NSpin,
   NTag,
@@ -32,6 +32,10 @@ const showRealName = ref(localStorage.getItem('cirno_show_realname') !== 'false'
 const showConfig = ref(false);
 const editing = ref<PluginInfo | null>(null);
 const draft = ref<Record<string, unknown>>({});
+
+const showDelete = ref(false);
+const deleting = ref<PluginInfo | null>(null);
+const deleteConfig = ref(false);
 
 const fileInput = ref<HTMLInputElement | null>(null);
 
@@ -72,17 +76,29 @@ async function doAction(plugin: PluginInfo, action: 'enable' | 'disable' | 'relo
   }
 }
 
-async function doRemove(plugin: PluginInfo): Promise<void> {
+async function doRemove(): Promise<void> {
+  const plugin = deleting.value;
+  if (!plugin) return;
   try {
     await api(`/api/plugins/${encodeURIComponent(plugin.name)}`, {
       method: 'DELETE',
-      body: JSON.stringify({ deleteConfig: false }),
+      body: JSON.stringify({ deleteConfig: deleteConfig.value }),
     });
-    toast.success(`已删除 ${plugin.displayName || plugin.name}（配置已保留）`);
+    toast.success(
+      `已删除 ${plugin.displayName || plugin.name}${deleteConfig.value ? '（含配置与数据）' : '（配置已保留）'}`,
+    );
+    showDelete.value = false;
+    deleting.value = null;
     await refresh();
   } catch (err) {
     toast.error((err as Error).message);
   }
+}
+
+function openDelete(plugin: PluginInfo): void {
+  deleting.value = plugin;
+  deleteConfig.value = false;
+  showDelete.value = true;
 }
 
 // ---------- 导入 ----------
@@ -288,14 +304,7 @@ onMounted(() => void refresh());
                 打开页面
               </NButton>
 
-              <NPopconfirm @positive-click="doRemove(plugin)">
-                <template #trigger>
-                  <NButton size="tiny" quaternary type="error">删除</NButton>
-                </template>
-                删除「{{ plugin.displayName || plugin.name }}」？
-                <br />
-                插件目录会被移除，配置与数据默认保留。
-              </NPopconfirm>
+              <NButton size="tiny" quaternary type="error" @click="openDelete(plugin)">删除</NButton>
             </div>
           </template>
         </NCard>
@@ -307,8 +316,7 @@ onMounted(() => void refresh());
       preset="card"
       style="width: 640px; max-width: 92vw"
       :title="`${editing?.name ?? ''} 配置`"
-    >
-      <div v-if="!draft || Object.keys(draft).length === 0" class="muted">该插件没有可配置项</div>
+    >      <div v-if="!draft || Object.keys(draft).length === 0" class="muted">该插件没有可配置项</div>
 
       <div v-else class="form">
         <div v-for="(value, key) in draft" :key="key" class="form-row">
@@ -371,6 +379,25 @@ onMounted(() => void refresh());
         <div class="modal-footer">
           <NButton @click="showConfig = false">取消</NButton>
           <NButton type="primary" @click="saveConfig">保存</NButton>
+        </div>
+      </template>
+    </NModal>
+
+    <NModal
+      v-model:show="showDelete"
+      preset="card"
+      style="width: 460px; max-width: 92vw"
+      title="删除插件"
+    >
+      <p class="del-text">
+        确定删除「{{ deleting?.displayName || deleting?.name || '' }}」？插件目录会被移除。
+      </p>
+      <NCheckbox v-model:checked="deleteConfig">同时删除配置与数据（不可恢复）</NCheckbox>
+
+      <template #footer>
+        <div class="modal-footer">
+          <NButton @click="showDelete = false">取消</NButton>
+          <NButton type="error" @click="doRemove">删除</NButton>
         </div>
       </template>
     </NModal>
@@ -522,5 +549,12 @@ onMounted(() => void refresh());
   display: flex;
   justify-content: flex-end;
   gap: 10px;
+}
+
+.del-text {
+  margin: 0 0 14px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-body);
 }
 </style>
