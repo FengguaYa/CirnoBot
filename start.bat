@@ -26,6 +26,10 @@ if errorlevel 1 goto install_failed
 :check_web
 if exist "webui\dist\index.html" goto start
 echo [2/3] Building frontend...
+rem Point TEMP/TMP into the project: esbuild may fail to clean files under %TEMP%
+set "TEMP=%~dp0.tmp"
+set "TMP=%~dp0.tmp"
+if not exist "%~dp0.tmp" mkdir "%~dp0.tmp"
 pushd webui
 if not exist "node_modules" call npm install --no-audit --no-fund
 call npm run build
