@@ -22,7 +22,61 @@ import type {
 import { toSegments } from './events.js';
 import { Pipeline } from './pipeline.js';
 import { ServiceRegistry } from './services.js';
-import type { ApiAccess, RegisteredExtension, RegisteredPage, RegisteredSlot, UiAccess, UiExtension, UiLoginOverride, UiPage, UiSlot } from './ui.js';
+import type {
+  ApiAccess,
+  RegisteredExtension,
+  RegisteredLoginMethod,
+  RegisteredPage,
+  RegisteredSlot,
+  UiAccess,
+  UiExtension,
+  UiLoginMethod,
+  UiLoginOverride,
+  UiPage,
+  UiSession,
+  UiSlot,
+  UiWhen,
+} from './ui.js';
+
+/** 把旧式的角色参数统一成会话对象 */
+function toSession(input: UiSession | UiAccess | undefined): UiSession {
+  if (!input) return { role: 'admin' };
+  return typeof input === 'string' ? { role: input } : input;
+}
+
+/** access 是 when 的简写 */
+function effectiveWhen(item: { access?: UiAccess; when?: UiWhen }): UiWhen | undefined {
+  if (item.when) return item.when;
+  if (item.access) return { role: item.access };
+  return undefined;
+}
+
+/**
+ * 判断某个 UI 内容对当前会话是否可见
+ *
+ * 规则：
+ * - `role: 'admin'` → 只有管理员可见
+ * - `role: 'user'` → 普通用户与管理员都可见
+ * - `userIds` → 只对这些 QQ 号可见（管理员不受限制）
+ * - `excludeUserIds` → 这些 QQ 号不可见
+ */
+function matchesWhen(when: UiWhen | undefined, session: UiSession): boolean {
+  if (!when) return true;
+
+  if (when.role === 'admin' && session.role !== 'admin') return false;
+
+  if (when.userIds && when.userIds.length > 0) {
+    if (session.role !== 'admin') {
+      if (!session.userId || !when.userIds.includes(session.userId)) return false;
+    }
+  }
+
+  if (when.excludeUserIds && when.excludeUserIds.length > 0 && session.userId) {
+    if (when.excludeUserIds.includes(session.userId)) return false;
+  }
+
+  return true;
+}
 
 type MessageListener = (event: MessageEvent) => unknown | Promise<unknown>;
 type NoticeListener = (event: NoticeEvent) => unknown | Promise<unknown>;
@@ -37,6 +91,20 @@ export interface PluginApiRequest {
   query: Record<string, string>;
   /** 已解析的请求体 */
   body: unknown;
+  /**
+   * 当前登录身份
+   *
+   * - `access: 'public'` 的接口为 `null`
+   * - 口令登录：`{ role: 'admin' }`
+   * - QQ 号登录：`{ role: 'user', userId: '12345' }`
+   *
+   * @example
+   * ctx.api.get('/me', async (req) => ({
+   *   isQQ: req.session?.role === 'user',
+   *   qq: req.session?.userId,
+   * }))
+   */
+  session: UiSession | null;
 }
 
 export type PluginApiHandler = (req: PluginApiRequest) => unknown | Promise<unknown>;
@@ -74,6 +142,7 @@ export class Bot {
   private uiSlots: RegisteredSlot[] = [];
   private uiExtensions = new Map<string, RegisteredExtension>();
   private loginOverrides = new Map<string, UiLoginOverride>();
+  private loginMethods = new Map<string, RegisteredLoginMethod>();
   private hiddenElements = new Map<string, Set<string>>();
   private pluginApis = new Map<string, PluginApiRoute[]>();
   private prefixes: string[];
@@ -272,11 +341,10 @@ export class Bot {
     this.uiPages.set(`${plugin}:${page.id}`, { ...page, plugin });
   }
 
-  /** 按角色列出可见页面（user 只能看到 access: 'user' 的页面） */
-  listUiPages(role: UiAccess = 'admin'): RegisteredPage[] {
-    const all = [...this.uiPages.values()];
-    if (role === 'admin') return all;
-    return all.filter((p) => p.access === 'user');
+  /** 按会话列出可见页面 */
+  listUiPages(session: UiSession | UiAccess = 'admin'): RegisteredPage[] {
+    const s = toSession(session);
+    return [...this.uiPages.values()].filter((p) => matchesWhen(effectiveWhen(p), s));
   }
 
   removeUiPages(plugin: string): void {
@@ -292,9 +360,9 @@ export class Bot {
     this.uiSlots.sort((a, b) => (a.order ?? 100) - (b.order ?? 100));
   }
 
-  listUiSlots(role: UiAccess = 'admin'): RegisteredSlot[] {
-    if (role === 'admin') return [...this.uiSlots];
-    return this.uiSlots.filter((s) => s.access === 'user');
+  listUiSlots(session: UiSession | UiAccess = 'admin'): RegisteredSlot[] {
+    const s = toSession(session);
+    return this.uiSlots.filter((slot) => matchesWhen(effectiveWhen(slot), s));
   }
 
   removeUiSlots(plugin: string): void {
@@ -307,10 +375,9 @@ export class Bot {
     this.uiExtensions.set(`${plugin}:${ext.id}`, { ...ext, plugin });
   }
 
-  listUiExtensions(role: UiAccess = 'admin'): RegisteredExtension[] {
-    const all = [...this.uiExtensions.values()];
-    if (role === 'admin') return all;
-    return all.filter((e) => e.access === 'user');
+  listUiExtensions(session: UiSession | UiAccess = 'admin'): RegisteredExtension[] {
+    const s = toSession(session);
+    return [...this.uiExtensions.values()].filter((e) => matchesWhen(effectiveWhen(e), s));
   }
 
   getUiExtension(plugin: string, id: string): RegisteredExtension | undefined {
@@ -320,6 +387,29 @@ export class Bot {
   removeUiExtensions(plugin: string): void {
     for (const [key, ext] of this.uiExtensions) {
       if (ext.plugin === plugin) this.uiExtensions.delete(key);
+    }
+  }
+
+  // ---------- 自定义登录方式 ----------
+
+  registerLoginMethod(plugin: string, method: UiLoginMethod): void {
+    this.loginMethods.set(`${plugin}:${method.id}`, { ...method, plugin });
+  }
+
+  listLoginMethods(): RegisteredLoginMethod[] {
+    return [...this.loginMethods.values()];
+  }
+
+  getLoginMethod(id: string): RegisteredLoginMethod | undefined {
+    for (const method of this.loginMethods.values()) {
+      if (method.id === id) return method;
+    }
+    return undefined;
+  }
+
+  removeLoginMethods(plugin: string): void {
+    for (const [key, method] of this.loginMethods) {
+      if (method.plugin === plugin) this.loginMethods.delete(key);
     }
   }
 
@@ -442,6 +532,7 @@ export class Bot {
     this.removeUiSlots(owner);
     this.removeUiExtensions(owner);
     this.removeLoginOverrides(owner);
+    this.removeLoginMethods(owner);
     this.removeHiddenElements(owner);
     this.removePluginApis(owner);
 

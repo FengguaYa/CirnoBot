@@ -11,6 +11,60 @@
 export type UiAccess = 'admin' | 'user';
 
 /**
+ * UI 可见性条件
+ *
+ * 比 `access` 更细：可以按角色、按具体用户（QQ 号）过滤。
+ * 例如「只有用 QQ 登录的 12345 才能看到这个页面」。
+ */
+export interface UiWhen {
+  /** 角色要求；admin 始终可见 user 的内容 */
+  role?: UiAccess;
+  /** 仅这些用户可见（普通用户的 QQ 号） */
+  userIds?: string[];
+  /** 排除这些用户 */
+  excludeUserIds?: string[];
+}
+
+/** 当前会话（UI 过滤与接口鉴权用） */
+export interface UiSession {
+  role: UiAccess;
+  /** 普通用户的 QQ 号 */
+  userId?: string;
+}
+
+/**
+ * 自定义登录方式
+ *
+ * 插件注册后，登录页会出现对应的入口；提交后由插件校验并创建会话。
+ *
+ * @example
+ * ctx.ui.loginMethod({
+ *   id: 'qq',
+ *   label: '用 QQ 号登录',
+ *   fields: [{ key: 'qq', label: 'QQ 号', type: 'text', required: true }],
+ *   handle: async ({ qq }) => {
+ *     if (!isFriend(qq)) throw new Error('请先添加机器人为好友')
+ *     return { token: ctx.auth.createUserSession(qq).token }
+ *   },
+ * })
+ */
+export interface UiLoginMethod {
+  id: string;
+  label: string;
+  description?: string;
+  /** emoji 或图标 */
+  icon?: string;
+  /** 表单字段 */
+  fields: UiField[];
+  /** 提交处理：校验通过后返回会话 token */
+  handle: (input: Record<string, unknown>) => Promise<{ token: string }> | { token: string };
+}
+
+export interface RegisteredLoginMethod extends UiLoginMethod {
+  plugin: string;
+}
+
+/**
  * 接口访问级别
  * - admin  仅管理员（默认）
  * - user   管理员 + 已登录的普通用户
@@ -61,6 +115,8 @@ export interface UiPage {
   blocks: UiBlock[];
   /** 访问权限，默认 admin；设为 user 则普通用户登录后也能看到 */
   access?: UiAccess;
+  /** 更细的可见性条件（优先于 access） */
+  when?: UiWhen;
 }
 
 /** 已注册页面（带归属） */
@@ -86,6 +142,8 @@ export interface UiExtension {
    */
   dir?: string;
   access?: UiAccess;
+  /** 更细的可见性条件 */
+  when?: UiWhen;
 }
 
 export interface RegisteredExtension extends UiExtension {
@@ -163,6 +221,8 @@ export interface UiSlot {
   order?: number;
   /** 访问权限，默认 admin */
   access?: UiAccess;
+  /** 更细的可见性条件 */
+  when?: UiWhen;
 }
 
 export interface RegisteredSlot extends UiSlot {

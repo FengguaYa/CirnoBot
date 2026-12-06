@@ -80,8 +80,26 @@ export interface LoginResult {
   passwordIsDefault: boolean;
 }
 
+/** 插件注册的自定义登录方式 */
+export interface LoginMethodInfo {
+  id: string;
+  label: string;
+  description: string;
+  icon: string;
+  fields: ConfigFieldUi[];
+  plugin: string;
+}
+
 export const auth = {
   login: (password: string) => post<LoginResult>('/api/auth/login', { password }),
+  /** 列出插件注册的登录方式（无需登录） */
+  loginMethods: () => api<LoginMethodInfo[]>('/api/auth/login-methods'),
+  /** 用指定方式登录 */
+  loginWithMethod: (id: string, input: Record<string, unknown>) =>
+    post<{ ok: boolean; token: string; role: Role; userId: string | null }>(
+      `/api/auth/login-method/${encodeURIComponent(id)}`,
+      input,
+    ),
   me: () => api<AuthMe>('/api/auth/me'),
   status: () => api<{ eulaAccepted: boolean; userLoginEnabled: boolean }>('/api/auth/status'),
   acceptEula: () => post<{ ok: boolean; passwordIsDefault: boolean }>('/api/auth/eula', { accept: true }),

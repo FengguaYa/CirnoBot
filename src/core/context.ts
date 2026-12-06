@@ -21,7 +21,7 @@ import type {
 } from './events.js';
 import type { DisposableStack } from './lifecycle.js';
 import type { Middleware, MiddlewareOptions } from './pipeline.js';
-import type { ApiAccess, UiAccess, UiBlock, UiElementId, UiExtension, UiLoginOverride, UiPage, UiSlotName } from './ui.js';
+import type { ApiAccess, UiAccess, UiBlock, UiElementId, UiExtension, UiLoginMethod, UiLoginOverride, UiPage, UiSlotName, UiWhen } from './ui.js';
 
 export interface PluginPaths {
   /** 插件配置/数据目录：config/plugins/<插件名> */
@@ -134,10 +134,28 @@ export interface PluginContext {
     slot(
       name: UiSlotName,
       content: UiBlock,
-      options?: { order?: number; access?: UiAccess },
+      options?: { order?: number; access?: UiAccess; when?: UiWhen },
     ): void;
     /** 注册扩展页面（整页 HTML，或 dir 指向插件自己的静态 WebUI） */
     extension(ext: UiExtension): void;
+    /**
+     * 注册自定义登录方式（登录页会出现对应入口）
+     *
+     * 与 slot 的区别：slot 只能「展示」，loginMethod 能真正完成登录
+     * —— 前端会保存返回的 token 并进入主界面。
+     *
+     * @example
+     * ctx.ui.loginMethod({
+     *   id: 'qq',
+     *   label: '用 QQ 号登录',
+     *   fields: [{ key: 'qq', label: 'QQ 号', type: 'text', required: true }],
+     *   async handle({ qq }) {
+     *     if (!(await isFriend(qq))) throw new Error('请先添加机器人为好友')
+     *     return { token: ctx.auth.createUserSession(qq).token }
+     *   },
+     * })
+     */
+    loginMethod(method: UiLoginMethod): void;
     /**
      * 修改登录页内容（覆盖品牌名、副标题、logo、提示语、页脚）
      * 与 slot 的区别：slot 是「往里加」，login 是「改现有内容」。
@@ -341,10 +359,14 @@ export function createPluginContext(options: CreateContextOptions): PluginContex
           content,
           ...(slotOptions?.order !== undefined ? { order: slotOptions.order } : {}),
           ...(slotOptions?.access ? { access: slotOptions.access } : {}),
+          ...(slotOptions?.when ? { when: slotOptions.when } : {}),
         });
       },
       extension(ext) {
         bot.registerUiExtension(name, ext);
+      },
+      loginMethod(method) {
+        bot.registerLoginMethod(name, method);
       },
       login(override) {
         bot.registerLoginOverride(name, override);

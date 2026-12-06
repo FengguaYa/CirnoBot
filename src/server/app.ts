@@ -16,7 +16,7 @@ import type { AuthService, Session } from '../auth.js';
 import type { ConfigStore } from '../config.js';
 import type { Bot } from '../core/bot.js';
 import type { PluginManager } from '../core/plugin-manager.js';
-import type { UiAccess } from '../core/ui.js';
+import type { UiAccess, UiSession } from '../core/ui.js';
 import type { Logger } from '../logger.js';
 import { applyUpdate, checkUpdate, downloadUpdate, mirrorName, REPO } from '../update.js';
 
@@ -34,6 +34,7 @@ export interface AppOptions {
 /** 无需登录即可访问 */
 const PUBLIC_PATHS = new Set([
   '/api/auth/login',
+  '/api/auth/login-methods',
   '/api/auth/request-code',
   '/api/auth/login-code',
   '/api/ui/public-slots',
@@ -142,6 +143,8 @@ export async function createServer(options: AppOptions): Promise<FastifyInstance
     if (!pathname.startsWith('/api/')) return;
 
     if (PUBLIC_PATHS.has(pathname)) return;
+    // 插件自定义登录方式（POST /api/auth/login-method/:id）
+    if (pathname.startsWith('/api/auth/login-method/')) return;
 
     // 插件接口在各自的 handler 里按路由声明的 access 判断（支持 public）
     if (pathname.startsWith('/api/plugin/')) return;
@@ -253,6 +256,39 @@ export async function createServer(options: AppOptions): Promise<FastifyInstance
     const body = (request.body ?? {}) as { oldPassword?: string; newPassword?: string };
     auth.changePassword(String(body.oldPassword ?? ''), String(body.newPassword ?? ''));
     return { ok: true };
+  });
+
+  // ---------- 插件自定义登录方式 ----------
+
+  /** 列出可用的登录方式（登录页用，无需登录） */
+  app.get('/api/auth/login-methods', async () =>
+    bot.listLoginMethods().map((m) => ({
+      id: m.id,
+      label: m.label,
+      description: m.description ?? '',
+      icon: m.icon ?? '',
+      fields: m.fields,
+      plugin: m.plugin,
+    })),
+  );
+
+  /** 使用某个登录方式登录：由插件校验并创建会话 */
+  app.post('/api/auth/login-method/:id', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const method = bot.getLoginMethod(id);
+    if (!method) return reply.code(404).send({ error: '登录方式不存在' });
+
+    const body = (request.body ?? {}) as Record<string, unknown>;
+    const result = await method.handle(body);
+    if (!result?.token) throw new Error('登录失败：未返回会话');
+
+    const session = auth.get(result.token);
+    if (!session) throw new Error('登录失败：会话无效');
+    if (!auth.eulaAccepted) return reply.code(403).send({ error: 'EULA_NOT_ACCEPTED', needEula: true });
+
+    const maxAge = Math.max(60, Math.floor((session.expiresAt - Date.now()) / 1000));
+    reply.header('Set-Cookie', sessionCookie(result.token, maxAge));
+    return { ok: true, token: result.token, role: session.role, userId: session.userId ?? null };
   });
 
   app.post('/api/auth/logout', async (request, reply) => {
@@ -437,15 +473,18 @@ export async function createServer(options: AppOptions): Promise<FastifyInstance
     })),
   );
 
-  // ---------- 插件 UI（按角色过滤） ----------
+  // ---------- 插件 UI（按会话过滤） ----------
 
-  const roleOf = (request: FastifyRequest): UiAccess => sessionOf(request).role;
+  const uiSessionOf = (request: FastifyRequest): UiSession => {
+    const s = sessionOf(request);
+    return { role: s.role, ...(s.userId ? { userId: s.userId } : {}) };
+  };
 
-  app.get('/api/ui/pages', async (request) => bot.listUiPages(roleOf(request)));
+  app.get('/api/ui/pages', async (request) => bot.listUiPages(uiSessionOf(request)));
 
   /** 登录页专用：无需登录即可获取（插件用来注入「用 QQ 登录」等入口） */
   app.get('/api/ui/public-slots', async () =>
-    bot.listUiSlots('admin').filter((s) => s.name.startsWith('login.')),
+    bot.listUiSlots({ role: 'admin' }).filter((s) => s.name.startsWith('login.')),
   );
 
   /** 登录页覆盖：插件可修改标题/副标题/logo/提示/页脚 */
@@ -454,9 +493,9 @@ export async function createServer(options: AppOptions): Promise<FastifyInstance
   /** 被插件隐藏的 UI 元素（登录页与主界面共用） */
   app.get('/api/ui/public-hidden', async () => bot.listHiddenElements());
 
-  app.get('/api/ui/slots', async (request) => bot.listUiSlots(roleOf(request)));
+  app.get('/api/ui/slots', async (request) => bot.listUiSlots(uiSessionOf(request)));
 
-  app.get('/api/ui/extensions', async (request) => bot.listUiExtensions(roleOf(request)));
+  app.get('/api/ui/extensions', async (request) => bot.listUiExtensions(uiSessionOf(request)));
 
   // ---------- 扩展页面（插件自己的 WebUI） ----------
 
@@ -664,8 +703,9 @@ export async function createServer(options: AppOptions): Promise<FastifyInstance
       if (!matched) return reply.code(404).send({ error: `插件接口不存在: ${request.method} ${sub}` });
 
       const access = matched.route.access;
+      let session: Session | null = null;
       if (access !== 'public') {
-        const session = auth.get(extractToken(request));
+        session = auth.get(extractToken(request)) ?? null;
         if (!session) {
           return reply.code(401).send({ error: '未登录或会话已过期', code: 'UNAUTHORIZED' });
         }
@@ -683,6 +723,9 @@ export async function createServer(options: AppOptions): Promise<FastifyInstance
           params: matched.params,
           query: (request.query ?? {}) as Record<string, string>,
           body: request.body,
+          session: session
+            ? { role: session.role, ...(session.userId ? { userId: session.userId } : {}) }
+            : null,
         });
         return result ?? { ok: true };
       } catch (err) {

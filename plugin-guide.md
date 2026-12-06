@@ -440,30 +440,96 @@ ctx.ui.hide(['layout.header.github', 'layout.header.theme'])   // 多个
 
 多个插件可以各自隐藏，效果取并集；插件卸载后自动恢复显示。
 
-### 5.10 自定义登录（做 QQ 登录这类需求时用）
+### 5.10 自定义登录（QQ 号登录这类需求）
 
-框架提供「创建普通用户会话」的能力，插件可以基于它实现任意登录方式：
+用 `ctx.ui.loginMethod()` 注册登录方式：登录页会自动出现入口，**前端负责保存返回的 token 并进入主界面**（不用自己拼 slot）。
 
 ```ts
-// 1) 提供一个公开接口（无需登录）
-ctx.api.post('/login-by-code', async (req) => {
-  const { qq, code } = req.body as { qq: string; code: string }
-  if (!verifyMyCode(qq, code)) throw new Error('验证码错误')
+ctx.ui.loginMethod({
+  id: 'qq',
+  label: '用 QQ 号登录',
+  icon: '🐧',
+  description: '需要先添加机器人为好友',
+  fields: [
+    { key: 'qq', label: 'QQ 号', type: 'text', required: true },
+    { key: 'code', label: '验证码', type: 'text', required: true },
+  ],
+  async handle(input) {
+    const qq = String(input.qq ?? '').trim()
+    const code = String(input.code ?? '').trim()
+    if (!verifyMyCode(qq, code)) throw new Error('验证码错误')
 
-  // 2) 创建会话，前端拿到 token 后即可用普通用户身份访问
-  const session = ctx.auth.createUserSession(qq)
-  return { token: session.token, expiresAt: session.expiresAt }
-}, { access: 'public' })
-
-// 3) 在登录页注入入口
-ctx.ui.slot('login.after', {
-  type: 'html',
-  content: '<a href="/login-by-qq">用 QQ 号登录</a>',
+    // 创建普通用户会话；返回 token 即登录成功
+    return { token: ctx.auth.createUserSession(qq).token }
+  },
 })
 ```
 
-配合 `ctx.api.get(..., { access: 'user' })` 与 `ctx.ui.page({ access: 'user' })`，
-即可让普通用户只看到/只调用插件愿意开放的那部分功能。
+要点：
+
+- `handle` 抛错 → 登录页直接显示这个错误信息
+- `return { token }` → 前端保存 token，以 `role: 'user'` 身份进入
+- 一个插件可以注册多个登录方式（不同 `id`）
+- 不需要写 slot，也不需要自己处理 token 存储
+
+#### 让内容只对 QQ 登录用户可见
+
+页面 / slot / 扩展页都支持 `when` 条件：
+
+```ts
+// 只有普通用户（QQ 登录）能看到
+ctx.ui.page({
+  id: 'profile',
+  title: '我的资料',
+  when: { role: 'user' },
+  blocks: [],
+})
+
+// 只有指定的 QQ 号能看到
+ctx.ui.page({
+  id: 'vip-panel',
+  title: '专属面板',
+  when: { userIds: ['123456'] },
+  blocks: [],
+})
+
+// 注入侧栏，但只对 QQ 登录用户显示
+ctx.ui.slot(
+  'layout.sidebar',
+  { type: 'text', content: '欢迎回来' },
+  { when: { role: 'user' } },
+)
+```
+
+规则：
+
+| 条件 | 效果 |
+|---|---|
+| `when.role: 'admin'` | 仅管理员 |
+| `when.role: 'user'` | 普通用户 + 管理员都可见 |
+| `when.userIds: [...]` | 仅这些 QQ 号（管理员不受限制，方便管理） |
+| `when.excludeUserIds: [...]` | 这些 QQ 号不可见 |
+
+`access` 仍然可用，它是 `when` 的简写（`access: 'user'` 等价于 `when: { role: 'user' }`）。
+
+#### 在接口里判断「是谁在请求」
+
+`ctx.api` 的 handler 能拿到当前身份：
+
+```ts
+ctx.api.get(
+  '/me',
+  async (req) => ({
+    isQQLogin: req.session?.role === 'user',
+    qq: req.session?.userId ?? null,
+  }),
+  { access: 'user' },
+)
+```
+
+- `access: 'public'` 的接口，`req.session` 为 `null`
+- 口令登录：`{ role: 'admin' }`
+- QQ 登录：`{ role: 'user', userId: '12345' }`
 
 ---
 
