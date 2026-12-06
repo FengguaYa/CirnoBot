@@ -520,21 +520,32 @@ onMounted(() => void refresh());
 .form {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-}
-
-.form-row {
-  display: flex;
-  flex-direction: column;
   gap: 6px;
 }
 
+/* 左标签 + 右控件，同行显示 */
+.form-row {
+  display: grid;
+  grid-template-columns: 190px minmax(0, 1fr);
+  align-items: center;
+  column-gap: 14px;
+  row-gap: 4px;
+  padding: 7px 0;
+}
+
 .form-label {
-  font-size: 12px;
-  color: var(--text-muted);
+  font-size: 13px;
+  color: var(--text-body);
+  line-height: 1.5;
+}
+
+/* 开关靠右 */
+.form-row :deep(.n-switch) {
+  justify-self: end;
 }
 
 .field-desc {
+  grid-column: 2;
   margin: 0;
   font-size: 11px;
   color: var(--text-dim);
